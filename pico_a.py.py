@@ -83,10 +83,19 @@ async def run_central_mode():
             continue
 
         async with connection:
+            # Small delay so the peripheral GATT table is ready
+            await asyncio.sleep_ms(500)
+
             # Discover service and characteristic
             try:
-                service        = await connection.service(BLE_SVC_UUID)
+                service = await connection.service(BLE_SVC_UUID)
+                if service is None:
+                    print("Service not found – retrying...")
+                    continue
                 characteristic = await service.characteristic(BLE_CHARACTERISTIC_UUID)
+                if characteristic is None:
+                    print("Characteristic not found – retrying...")
+                    continue
                 await characteristic.subscribe(notify=True)
             except (asyncio.TimeoutError, AttributeError) as e:
                 print(f"Service discovery failed: {e}")
