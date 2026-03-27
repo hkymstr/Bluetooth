@@ -1,0 +1,19 @@
+Take the following working code and implment the following functions.
+
+pico_a.py is the receiver code
+pico_b.py is the transmitter code
+
+Raspberry PI 2350 transmitter Write this code in micro python on a Thonny IDE. 
+
+I have a two raspberry pi 2 W (RP2350) and I want it to read in switches and display the state on LEDs and transmit the switch state over bluetooth to the receiver raspberry pi.
+
+The transmitter raspberry pi shall do the following (using pico_b.py code):
+
+The raspberry pi will read switch input state on GP0-1.  The switches should be pulled up internally by the GP0-1 banks.  When the switches are pressed they are pulled to ground.  The switch should be debounced in software There are two outputs that represent the switch state they are on GP16 and GP17, these outputs should be low when the switches are not pressed. When switch on GP0 is pressed it shall make GP16 output high (3.3V).   When swtich on GP1 is pressed it shall make GP17 output high (3.3V).
+On each switch press the switch states shall be sent to the receiver raspberry pi
+
+The receiver raspberry pi shall do the following (using pico_a.py code):
+
+When the raspberry pi connects to the Central unit it shall illuminate led (WL_GPI00).  If the transmitter does not connect it shall flash the LED at 1Hz.
+
+The raspberry pi will output the switch states of the transmitter on GP0-1.  The outputs shall pulled down internally by the GP0-1 banks.  When the switch is pressed on the receiver raspberry pi it shall make the adjacent receiver GP0-1 bank High (3.3v)
