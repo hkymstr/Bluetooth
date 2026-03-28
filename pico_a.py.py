@@ -5,19 +5,26 @@ Raspberry Pi Pico 2 W (RP2350)
 Scans for and connects to the Peripheral (transmitter).
 Mirrors received switch states to OUTPUT_PINS (symmetric: RX GP N = TX GP N).
 
+Channel mode (per-channel, configured via config_tool.py on the PC):
+  momentary  — output follows TX switch state in real time (default)
+  latching   — output toggles on each switch press; retains state on release
+
 Onboard LED (WL_GPIO0) status:
   Scanning (no device)  → 1 Hz blink
   Connecting/Connected  → Solid ON
 
-Fail-safe: OUTPUT_PINS retain last received state on BLE disconnect.
+Fail-safe: OUTPUT_PINS retain last driven state on BLE disconnect.
            Outputs are only updated when a new packet arrives.
 
 GPIO expansion: extend OUTPUT_PINS to match transmitter SWITCH_PINS.
+                Also update config_tool.py OUTPUT_PINS to match.
 """
 
 import aioble
 import bluetooth
 import asyncio
+import json
+import os
 from machine import Pin
 
 # ---------------------------------------------------------------------------
@@ -41,6 +48,27 @@ for out in outputs:
 led.value(0)
 
 # ---------------------------------------------------------------------------
+# Channel mode config — loaded from config.json written by config_tool.py
+# ---------------------------------------------------------------------------
+def _load_config():
+    """Read config.json; return dict mapping str(pin) → mode string."""
+    try:
+        with open("config.json") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+_config = _load_config()
+
+def _mode(pin_index):
+    """Return 'momentary' or 'latching' for OUTPUT_PINS[pin_index]."""
+    return _config.get(str(OUTPUT_PINS[pin_index]), "momentary")
+
+# Latching state — one entry per output channel
+_latch_state  = [False] * len(OUTPUT_PINS)
+_prev_pressed = [False] * len(OUTPUT_PINS)
+
+# ---------------------------------------------------------------------------
 # Connection state: "scanning" | "connecting" | "connected"
 # LED behaviour: scanning → 1 Hz blink; connecting/connected → solid
 # ---------------------------------------------------------------------------
@@ -55,7 +83,7 @@ async def led_task():
     while True:
         if _state in ("connecting", "connected"):
             led.value(1)
-            await asyncio.sleep_ms(100)   # Re-check frequently
+            await asyncio.sleep_ms(100)
         else:
             led.toggle()
             await asyncio.sleep_ms(500)   # 500 ms on / 500 ms off = 1 Hz
@@ -78,18 +106,39 @@ async def ble_scan():
 
 
 # ---------------------------------------------------------------------------
-# Output helper
+# Output driver
 # ---------------------------------------------------------------------------
-def apply_state(data):
-    """Decode 4-byte little-endian bitmask and drive outputs."""
-    mask = int.from_bytes(data, "little")
+def _drive_outputs(mask, initial=False):
+    """
+    Decode 4-byte little-endian bitmask and drive outputs per channel mode.
+
+    initial=True: sync prev_pressed without triggering latch toggles.
+                  Used on the first read after connecting so a switch that
+                  is already held does not immediately toggle a latched channel.
+    """
+    global _latch_state, _prev_pressed
+
     for i, out in enumerate(outputs):
-        out.value(1 if (mask >> i) & 1 else 0)
+        pressed = bool((mask >> i) & 1)
+        if _mode(i) == "latching":
+            if not initial and pressed and not _prev_pressed[i]:
+                _latch_state[i] = not _latch_state[i]
+            out.value(int(_latch_state[i]))
+        else:
+            out.value(int(pressed))
+        _prev_pressed[i] = pressed
+
+    mode_tags = ["L" if _mode(i) == "latching" else "M" for i in range(len(outputs))]
     cols = "  ".join(
-        f"GP{OUTPUT_PINS[i]}={'1' if (mask >> i) & 1 else '0'}"
+        f"GP{OUTPUT_PINS[i]}={'1' if outputs[i].value() else '0'}({mode_tags[i]})"
         for i in range(len(outputs))
     )
     print(f"RX: mask=0x{mask:08X}  {cols}")
+
+
+def apply_state(data, initial=False):
+    """Decode bytes payload and call _drive_outputs."""
+    _drive_outputs(int.from_bytes(data, "little"), initial=initial)
 
 
 # ---------------------------------------------------------------------------
@@ -129,11 +178,12 @@ async def run_central_mode():
                     _state = "scanning"
                     continue
                 await characteristic.subscribe(notify=True)
-                # Read current value immediately — catches state before first notify
+                # Read current value immediately — catches state before first notify.
+                # Pass initial=True so a held switch does not trigger a latch toggle.
                 try:
                     initial = await characteristic.read()
                     if initial:
-                        apply_state(initial)
+                        apply_state(initial, initial=True)
                 except Exception:
                     pass  # Non-fatal; first notify will sync state
             except (asyncio.TimeoutError, AttributeError) as e:
@@ -146,7 +196,12 @@ async def run_central_mode():
                 continue
 
             _state = "connected"
-            print("Connected – receiving switch states")
+            # Print active config on connection so user can verify modes
+            modes = ", ".join(
+                f"GP{OUTPUT_PINS[i]}={'latching' if _mode(i)=='latching' else 'momentary'}"
+                for i in range(len(OUTPUT_PINS))
+            )
+            print(f"Connected – receiving switch states  [{modes}]")
 
             try:
                 while connection.is_connected():
@@ -156,7 +211,7 @@ async def run_central_mode():
             except Exception as e:
                 print(f"Receive error: {e}")
 
-            # Fail-safe: do NOT clear outputs — hold last received state
+            # Fail-safe: do NOT clear outputs — hold last driven state
             _state = "scanning"
             print("Disconnected – outputs held, scanning again...")
 
@@ -165,6 +220,13 @@ async def run_central_mode():
 # Entry point
 # ---------------------------------------------------------------------------
 async def main():
+    # Print loaded config so it's visible in Thonny/serial on boot
+    modes = ", ".join(
+        f"GP{OUTPUT_PINS[i]}={'latching' if _mode(i)=='latching' else 'momentary'}"
+        for i in range(len(OUTPUT_PINS))
+    )
+    print(f"Boot config: {modes}")
+
     await asyncio.gather(
         asyncio.create_task(led_task()),
         asyncio.create_task(run_central_mode()),

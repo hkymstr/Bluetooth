@@ -87,13 +87,29 @@ A notification is sent only when state changes.
 - Pull-down (internal) — output LOW when switch not pressed.
 - Output HIGH (3.3 V) when the corresponding transmitter switch is pressed.
 - **Symmetric mapping:** RX GP*n* always mirrors TX GP*n*.
-- **Fail-safe:** outputs retain last received state when BLE link is lost. State is NOT cleared on disconnect. Outputs are only updated when a new packet arrives.
+- **Fail-safe:** outputs retain last driven state when BLE link is lost. State is NOT cleared on disconnect. Outputs are only updated when a new packet arrives.
+
+### Channel Modes
+
+Each output channel operates in one of two modes, configured per-channel via `config_tool.py`:
+
+| Mode | Behaviour |
+|------|-----------|
+| **momentary** | Output follows the transmitter switch in real time (default) |
+| **latching** | Output toggles on each switch press; retains state on release |
+
+- Modes are stored in `config.json` on the Pico filesystem.
+- If no `config.json` exists, all channels default to **momentary**.
+- On connect, the initial state is read but does **not** trigger a latch toggle — a switch already held when connecting will not change latched output state.
+- Latch state resets to LOW on power cycle.
 
 ### GPIO Expansion
 
 ```python
 OUTPUT_PINS = [0, 1]    # extend to match transmitter SWITCH_PINS
 ```
+
+Also update `OUTPUT_PINS` in `config_tool.py` to match.
 
 ### Status LED (WL_GPIO0 / onboard LED)
 
@@ -142,12 +158,59 @@ Transmitter (Peripheral)          Receiver (Central)
 
 ---
 
+## Channel Config Tool (`config_tool.py`)
+
+Run on the PC to change the mode of each receiver output channel without re-flashing.
+
+```
+python config_tool.py
+```
+
+### Prerequisites
+
+- Receiver board (COM5) must be plugged in and **not** open in Thonny.
+- `mpremote` must be installed: `pip install mpremote`
+
+### Workflow
+
+1. Run `python config_tool.py`
+2. The tool reads the current `config.json` from the board and displays the table:
+
+```
+=======================================================
+  Receiver Channel Config Tool
+  Board: COM5   Channels: 2
+=======================================================
+
+  No.  GPIO    Mode        Description
+  -----  --------  ----------  --------------------------------------
+  [0]  GP0    momentary   momentary  (follows switch in real time)
+  [1]  GP1    momentary   momentary  (follows switch in real time)
+
+  Commands:
+    t <n>   Toggle channel n  (e.g.  t 0  or  t 1)
+    s       Save to board and reset
+    q       Quit without saving
+```
+
+3. Type `t 0` to toggle GP0 between momentary and latching.
+4. Type `s` to save `config.json` to the board and reset it. New settings take effect immediately on the next BLE reconnect.
+5. Type `q` to quit without saving.
+
+### Notes
+
+- `config_tool.py` must **not** be run while `monitor.py` or Thonny is holding the COM5 port open.
+- `OUTPUT_PINS` at the top of `config_tool.py` must be kept in sync with `OUTPUT_PINS` in `pico_a.py.py` when adding channels.
+
+---
+
 ## File Layout
 
 | File | Purpose |
 |------|---------|
 | `pico_b.py.py` | Transmitter source (flash to COM3 as `main.py`) |
 | `pico_a.py.py` | Receiver source (flash to COM5 as `main.py`) |
+| `config_tool.py` | PC-side tool to configure receiver channel modes |
 | `monitor.py` | PC-side serial monitor for both boards simultaneously |
 | `sim_sw0.py` | GPIO self-test for transmitter hardware |
 | `spec.md` | This document |
